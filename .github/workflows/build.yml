@@ -24,6 +24,7 @@ jobs:
   build-windows:
     name: Build (Windows x64)
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -77,6 +78,7 @@ jobs:
   build-macos:
     name: Build (macOS universal)
     runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -87,6 +89,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Prepare universal2 Pillow
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           python -m pip install --quiet --upgrade pip
@@ -103,6 +106,7 @@ jobs:
           python -c 'from PIL import Image, ImageTk; print("Pillow", Image.__version__)'
 
       - name: Install Android platform-tools
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           zip="$RUNNER_TEMP/platform-tools.zip"
@@ -114,6 +118,7 @@ jobs:
           echo "$RUNNER_TEMP/platform-tools" >> "$GITHUB_PATH"
 
       - name: Build binaries
+        timeout-minutes: 15
         env:
           TARGET_ARCH: universal2
         run: |
@@ -155,6 +160,7 @@ jobs:
   build-linux:
     name: Build (Linux x64, glibc 2.31+)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -170,6 +176,7 @@ jobs:
           "$RUNNER_TEMP/platform-tools/adb" version
 
       - name: Build binaries in Debian 11
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           mkdir -p release
@@ -224,6 +231,7 @@ jobs:
       - build-macos
       - build-linux
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
