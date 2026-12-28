@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller / local builds
+build/
+dist/
+build-exe/
+release/
+*.spec
+
+# Downloaded Android platform-tools
+platform-tools/
+
+# OS / editor files
+.DS_Store
+Thumbs.db

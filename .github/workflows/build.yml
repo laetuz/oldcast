@@ -1,0 +1,251 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  PYTHON_VERSION: '3.12'
+  PLATFORM_TOOLS_VERSION: '37.0.4'
+
+jobs:
+  build-windows:
+    name: Build (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Android platform-tools
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+          New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'platform-tools.zip'
+          $url = "https://dl.google.com/android/repository/platform-tools_r${{ env.PLATFORM_TOOLS_VERSION }}-win.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $sdk -Force
+          & (Join-Path $sdk 'platform-tools\adb.exe') version
+
+      - name: Build binaries
+        shell: bash
+        env:
+          SKIP_JAR: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          ./build-exe.sh
+          cp dist/oldcast.exe release/oldcast-windows-x64.exe
+          ./release/oldcast-windows-x64.exe --help > /dev/null
+          rm -rf build dist build-exe
+          LITE=1 ./build-exe.sh
+          cp dist/oldcast-lite.exe release/oldcast-windows-x64-lite.exe
+          ./release/oldcast-windows-x64-lite.exe --help > /dev/null
+          rm -rf build dist build-exe
+
+      - name: Package binaries
+        shell: pwsh
+        run: |
+          Compress-Archive -Path release\oldcast-windows-x64.exe -DestinationPath release\oldcast-windows-x64.zip
+          Compress-Archive -Path release\oldcast-windows-x64-lite.exe -DestinationPath release\oldcast-windows-x64-lite.zip
+          Remove-Item release\oldcast-windows-x64.exe, release\oldcast-windows-x64-lite.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: oldcast-windows-x64
+          path: release/*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build (macOS ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Android platform-tools
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/platform-tools.zip"
+          curl -fsSL -o "$zip" \
+            "https://dl.google.com/android/repository/platform-tools_r${PLATFORM_TOOLS_VERSION}-darwin.zip"
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/platform-tools/adb"
+          "$RUNNER_TEMP/platform-tools/adb" version
+          echo "$RUNNER_TEMP/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Build binaries
+        run: |
+          set -euo pipefail
+          arch="${{ matrix.arch }}"
+          mkdir -p release
+          ./build-binary.sh
+          cp dist/oldcast release/oldcast
+          ./release/oldcast --help > /dev/null
+          rm -rf build dist oldcast.spec
+          LITE=1 ./build-binary.sh
+          cp dist/oldcast release/oldcast-lite
+          ./release/oldcast-lite --help > /dev/null
+          rm -rf build dist oldcast.spec
+          chmod +x release/oldcast release/oldcast-lite
+          tar -czf "release/oldcast-macos-${arch}.tar.gz" -C release oldcast
+          tar -czf "release/oldcast-macos-${arch}-lite.tar.gz" -C release oldcast-lite
+          rm release/oldcast release/oldcast-lite
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: oldcast-macos-${{ matrix.arch }}
+          path: release/*.tar.gz
+          if-no-files-found: error
+
+  build-linux:
+    name: Build (Linux x64, glibc 2.31+)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Android platform-tools
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/platform-tools.zip"
+          curl -fsSL -o "$zip" \
+            "https://dl.google.com/android/repository/platform-tools_r${PLATFORM_TOOLS_VERSION}-linux.zip"
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/platform-tools/adb"
+          "$RUNNER_TEMP/platform-tools/adb" version
+
+      - name: Build binaries in Debian 11
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker run --rm \
+            --env HOST_UID="$(id -u)" \
+            --env HOST_GID="$(id -g)" \
+            --volume "$PWD:/src" \
+            --volume "$RUNNER_TEMP/platform-tools:/platform-tools:ro" \
+            --workdir /src \
+            debian:11 bash -euxo pipefail -c '
+              printf "%s\n" \
+                "deb http://archive.debian.org/debian bullseye main" \
+                "deb http://archive.debian.org/debian-security bullseye-security main" \
+                > /etc/apt/sources.list
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get -o Acquire::Check-Valid-Until=false install -y --no-install-recommends \
+                ca-certificates python3 python3-pip python3-venv python3-tk binutils
+              python3 -m venv /tmp/venv
+              /tmp/venv/bin/python -m pip install --quiet --upgrade pip
+              /tmp/venv/bin/python -m pip install --quiet -r requirements-build.txt
+              export PATH="/tmp/venv/bin:/platform-tools:$PATH"
+              adb version
+              python --version
+              mkdir -p release
+              ./build-binary.sh
+              cp dist/oldcast release/oldcast-linux-x64
+              ./release/oldcast-linux-x64 --help > /dev/null
+              rm -rf build dist oldcast.spec
+              LITE=1 ./build-binary.sh
+              cp dist/oldcast release/oldcast-linux-x64-lite
+              ./release/oldcast-linux-x64-lite --help > /dev/null
+              rm -rf build dist oldcast.spec
+              chmod +x release/oldcast-linux-x64 release/oldcast-linux-x64-lite
+              tar -czf release/oldcast-linux-x64.tar.gz -C release oldcast-linux-x64
+              tar -czf release/oldcast-linux-x64-lite.tar.gz -C release oldcast-linux-x64-lite
+              rm release/oldcast-linux-x64 release/oldcast-linux-x64-lite
+              chown -R "$HOST_UID:$HOST_GID" release
+            '
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: oldcast-linux-x64
+          path: release/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-windows
+      - build-macos
+      - build-linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Validate tag against pyproject.toml
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match pyproject.toml version v$version"
+            exit 1
+          fi
+
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          version="${GITHUB_REF_NAME#v}"
+          for file in dist/*; do
+            name="$(basename "$file")"
+            cp "$file" "release/${name/oldcast-/oldcast-${version}-}"
+          done
+          (
+            cd release
+            sha256sum * > SHA256SUMS.txt
+          )
+          ls -lh release
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+          else
+            gh release create "$tag" release/* --title "$tag" --generate-notes
+          fi

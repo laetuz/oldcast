@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oldcast"
+version = "0.2.0"
+description = "Mirror and control pre-5.0 Android devices from the PC, without root or an installed app — scrcpy for old phones."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+dependencies = ["pillow>=9.1"]
+
+[project.scripts]
+oldcast = "oldcast:main"
+
+# Single-module project; the helper jar is embedded in oldcast.py (see embed-jar.py), so no data files.
+[tool.setuptools]
+py-modules = ["oldcast"]
