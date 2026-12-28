@@ -23,8 +23,14 @@ if [ -z "${LITE:-}" ]; then
     fi
 fi
 
+# macOS only: TARGET_ARCH=universal2 builds a fat binary (needs a universal2 Python and libraries)
+TARGET=()
+if [ -n "${TARGET_ARCH:-}" ]; then
+    TARGET=(--target-arch "$TARGET_ARCH")
+fi
+
 # ${ADD[@]+...} so an empty array is safe under set -u on old bash (macOS ships 3.2)
 python -m PyInstaller --onefile --console --name oldcast ${ADD[@]+"${ADD[@]}"} \
-    --hidden-import PIL._tkinter_finder oldcast.py
+    ${TARGET[@]+"${TARGET[@]}"} --hidden-import PIL._tkinter_finder oldcast.py
 
 echo "Built $(pwd)/dist/oldcast (oldcast.exe on Windows)"

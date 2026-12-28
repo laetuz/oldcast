@@ -36,9 +36,9 @@ F5/F6 = volume, F12 = save a screenshot.
 ## Standalone binary (no Python needed)
 
 Download builds from the [Releases page](https://github.com/laetuz/oldcast/releases). Every release has
-single-file builds for Windows x64, macOS (Apple Silicon and Intel) and Linux x64. The normal build
-includes adb; the smaller `-lite` build uses adb from your PATH. Linux builds target glibc 2.31, so
-they run on MX Linux 21 and newer.
+single-file builds for Windows x64, macOS (one universal build for Apple Silicon and Intel) and Linux
+x64. The normal build includes adb; the smaller `-lite` build uses adb from your PATH. Linux builds
+target glibc 2.31, so they run on MX Linux 21 and newer.
 
 PyInstaller can't cross-compile, so build on each OS you want a binary for:
 
